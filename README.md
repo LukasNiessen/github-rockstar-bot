@@ -10,6 +10,8 @@ At the recurring and pressing request of a friend.
 
 A simple tool that makes you a highly experienced programmer - 10 years of experience. Or 20 if you wish. Without learning. Highly simple and undetectable.
 
+</div>
+
 ## Prerequisites
 
 1. **Docker** installed on your machine
