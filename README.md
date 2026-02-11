@@ -1,10 +1,14 @@
 # Rockstar
 
+<div align="center" name="top">
+  <img align="center" src="assets/logo.png" width="150" height="150" alt="ArchUnitTS Logo">
+
+<!-- spacer -->
+<p></p>
+
 At the recurring and pressing request of a friend.
 
-A simple tool that makes you a highly experienced programmer - 10 years of experience. Or 20 if you wish. Without learning.
-
-Highly simple and undetectable.
+A simple tool that makes you a highly experienced programmer - 10 years of experience. Or 20 if you wish. Without learning. Highly simple and undetectable.
 
 ## Prerequisites
 
@@ -126,55 +130,211 @@ Make sure Docker Desktop is running and set to start on login.
 
 ### Cloud Cron Jobs
 
-For all cloud options below, you can pull the image directly from Docker Hub (`niessenlukas/rockstar`), or push it to the platform's own registry if you prefer.
+All cloud options pull the image directly from Docker Hub (`niessenlukas/rockstar`) — no need to push to a private registry.
 
-#### AWS (CloudWatch Events + ECS Fargate)
+#### AWS (EventBridge + ECS Fargate)
 
-1. Create an ECS cluster and task definition. Fastest way via CLI:
+You need the AWS CLI installed and configured (`aws configure`).
+
+1. Create an ECS cluster:
 
    ```bash
    aws ecs create-cluster --cluster-name rockstar-cluster
-
-   # Register a Fargate task definition
-   # (create task-def.json with image niessenlukas/rockstar, all env vars, 0.25 vCPU, 0.5 GB)
-   aws ecs register-task-definition --cli-input-json file://task-def.json
-
-   # Create a scheduled rule (daily at 2 AM UTC)
-   aws events put-rule --name rockstar-daily --schedule-expression "cron(0 2 * * ? *)"
-
-   # Add the ECS task as a target for the rule
-   aws events put-targets --rule rockstar-daily --targets <ecs-target-json>
    ```
 
-   Or just do it in the AWS Console: **ECS > Clusters > Create**, then **EventBridge > Rules > Create rule** with a scheduled cron targeting the ECS task.
+2. Create an IAM role for the task so ECS can pull the image. Save this as `trust-policy.json`:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": { "Service": "ecs-tasks.amazonaws.com" },
+         "Action": "sts:AssumeRole"
+       }
+     ]
+   }
+   ```
+
+   Then create the role:
+
+   ```bash
+   aws iam create-role \
+     --role-name rockstar-task-role \
+     --assume-role-policy-document file://trust-policy.json
+
+   aws iam attach-role-policy \
+     --role-name rockstar-task-role \
+     --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+   ```
+
+3. Register the task definition. Save this as `task-def.json` (replace the placeholder values and your account ID in the role ARN):
+
+   ```json
+   {
+     "family": "rockstar",
+     "networkMode": "awsvpc",
+     "requiresCompatibilities": ["FARGATE"],
+     "cpu": "256",
+     "memory": "512",
+     "executionRoleArn": "arn:aws:iam::<account-id>:role/rockstar-task-role",
+     "containerDefinitions": [
+       {
+         "name": "rockstar",
+         "image": "niessenlukas/rockstar",
+         "essential": true,
+         "environment": [
+           {
+             "name": "REPO_URL",
+             "value": "https://github.com/you/your-private-repo"
+           },
+           { "name": "GITHUB_TOKEN", "value": "github_pat_xxxx" },
+           { "name": "GITHUB_USERNAME", "value": "your-username" },
+           { "name": "GITHUB_EMAIL", "value": "your@email.com" },
+           { "name": "ROCK_DAYS", "value": "1" }
+         ]
+       }
+     ]
+   }
+   ```
+
+   ```bash
+   aws ecs register-task-definition --cli-input-json file://task-def.json
+   ```
+
+4. Create a scheduled rule in EventBridge (daily at 2 AM UTC):
+
+   ```bash
+   aws events put-rule \
+     --name rockstar-daily \
+     --schedule-expression "cron(0 2 * * ? *)"
+   ```
+
+5. Add the ECS task as the target for the rule. You need a subnet ID (any public subnet in your default VPC works):
+
+   ```bash
+   # Find a public subnet
+   aws ec2 describe-subnets --query "Subnets[0].SubnetId" --output text
+   ```
+
+   Then create the target. You also need an IAM role that allows EventBridge to run ECS tasks. Create it the same way as step 2 but with the principal `events.amazonaws.com` and the policy `AmazonEC2ContainerServiceEventsRole`. Then:
+
+   ```bash
+   aws events put-targets \
+     --rule rockstar-daily \
+     --targets '[{
+       "Id": "rockstar-target",
+       "Arn": "arn:aws:ecs:<region>:<account-id>:cluster/rockstar-cluster",
+       "RoleArn": "arn:aws:iam::<account-id>:role/rockstar-events-role",
+       "EcsParameters": {
+         "TaskDefinitionArn": "arn:aws:ecs:<region>:<account-id>:task-definition/rockstar",
+         "TaskCount": 1,
+         "LaunchType": "FARGATE",
+         "NetworkConfiguration": {
+           "awsvpcConfiguration": {
+             "Subnets": ["<subnet-id>"],
+             "AssignPublicIp": "ENABLED"
+           }
+         }
+       }
+     }]'
+   ```
+
+**Console alternative:** If you prefer clicking over CLI, do it all in the AWS Console — **ECS > Create Cluster**, then **ECS > Task Definitions > Create**, then **EventBridge > Rules > Create rule** with schedule `cron(0 2 * * ? *)` targeting your ECS task.
 
 #### Azure (Container Instances + Logic Apps)
 
-1. Create a Logic App with a **Recurrence** trigger (daily at 2 AM) that starts an Azure Container Instance:
-   - Go to **Logic Apps > Create**
-   - Add a **Recurrence** trigger, set to 1 day
-   - Add action **Create container group** (Azure Container Instances)
-   - Image: `niessenlukas/rockstar`
-   - Set env vars (`REPO_URL`, `GITHUB_TOKEN`, `GITHUB_USERNAME`, `GITHUB_EMAIL`, `ROCK_DAYS`) and resource group
-   - Save
+You need the Azure CLI installed and logged in (`az login`).
 
-   Alternatively, use a simple **Azure CLI cron** via an Azure VM if you already have one running.
+1. Create a resource group (skip if you already have one):
+
+   ```bash
+   az group create --name rockstar-rg --location eastus
+   ```
+
+2. Create a Logic App via the Azure Portal (this is easier than CLI for Logic Apps):
+   - Go to the [Azure Portal](https://portal.azure.com)
+   - Search for **Logic Apps** > **Create**
+   - Resource group: `rockstar-rg`, name: `rockstar-scheduler`, region: East US > **Review + Create** > **Create**
+   - Once deployed, go to the resource > **Logic App Designer**
+   - Choose **Recurrence** as the trigger:
+     - Interval: `1`
+     - Frequency: `Day`
+     - At these hours: `2`
+     - At these minutes: `0`
+     - Time zone: pick yours
+   - Click **+ New step** > search for **Azure Container Instances** > select **Create or update a container group**
+   - Fill in:
+     - Resource group: `rockstar-rg`
+     - Container group name: `rockstar-run`
+     - Container name: `rockstar`
+     - Image: `niessenlukas/rockstar`
+     - OS type: `Linux`
+   - Under **Environment Variables**, add each one:
+     - `REPO_URL` = `https://github.com/you/your-private-repo`
+     - `GITHUB_TOKEN` = `github_pat_xxxx`
+     - `GITHUB_USERNAME` = `your-username`
+     - `GITHUB_EMAIL` = `your@email.com`
+     - `ROCK_DAYS` = `1`
+   - **Save**
+
+   The Logic App will now spin up a container every day at 2 AM, run Rockstar, and the container stops automatically when done.
+
+**CLI alternative:** If you prefer the command line, you can schedule via `az container create` + a cron trigger using `az logic workflow create`, but the portal is genuinely simpler here.
 
 #### GCP (Cloud Scheduler + Cloud Run Jobs)
 
-1. Create a Cloud Run Job and schedule it:
+You need the `gcloud` CLI installed and a project set up (`gcloud init`).
+
+1. Enable the required APIs:
+
+   ```bash
+   gcloud services enable run.googleapis.com cloudscheduler.googleapis.com
+   ```
+
+2. Create a Cloud Run Job with the env vars:
 
    ```bash
    gcloud run jobs create rockstar \
      --image docker.io/niessenlukas/rockstar:latest \
-     --set-env-vars REPO_URL=https://github.com/you/repo,GITHUB_TOKEN=your_token,GITHUB_USERNAME=your-username,GITHUB_EMAIL=your@email.com,ROCK_DAYS=1 \
-     --region us-central1
+     --set-env-vars REPO_URL=https://github.com/you/your-private-repo \
+     --set-env-vars GITHUB_TOKEN=github_pat_xxxx \
+     --set-env-vars GITHUB_USERNAME=your-username \
+     --set-env-vars GITHUB_EMAIL=your@email.com \
+     --set-env-vars ROCK_DAYS=1 \
+     --region us-central1 \
+     --max-retries 0
+   ```
 
+3. Create a service account for the scheduler to invoke the job:
+
+   ```bash
+   gcloud iam service-accounts create rockstar-invoker \
+     --display-name "Rockstar Scheduler Invoker"
+
+   gcloud run jobs add-iam-policy-binding rockstar \
+     --member serviceAccount:rockstar-invoker@<project-id>.iam.gserviceaccount.com \
+     --role roles/run.invoker \
+     --region us-central1
+   ```
+
+4. Create the scheduled trigger (daily at 2 AM UTC):
+
+   ```bash
    gcloud scheduler jobs create http rockstar-daily \
+     --location us-central1 \
      --schedule "0 2 * * *" \
-     --uri "https://<region>-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/<project-id>/jobs/rockstar:run" \
+     --time-zone "Etc/UTC" \
+     --uri "https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/<project-id>/jobs/rockstar:run" \
      --http-method POST \
-     --oauth-service-account-email <your-sa>@<project-id>.iam.gserviceaccount.com
+     --oauth-service-account-email rockstar-invoker@<project-id>.iam.gserviceaccount.com
+   ```
+
+5. Test it:
+
+   ```bash
+   gcloud run jobs execute rockstar --region us-central1
    ```
 
 ---
