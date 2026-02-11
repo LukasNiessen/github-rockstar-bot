@@ -1,4 +1,4 @@
-# Rockstar
+# Rockstar GitHub - Rockstar Programmer
 
 <div align="center" name="top">
   <img align="center" src="assets/logo.png" width="250" height="250" alt="ArchUnitTS Logo">
@@ -6,7 +6,7 @@
 <!-- spacer -->
 <p></p>
 
-At the recurring and pressing request of a friend.
+<i>At the recurring and pressing request of a friend.</i>
 
 A simple tool that makes you a highly experienced programmer - 10 years of experience. Or 20 if you wish. Without learning. Highly simple and undetectable.
 
