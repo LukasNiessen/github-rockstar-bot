@@ -1,7 +1,7 @@
 # Rockstar
 
 <div align="center" name="top">
-  <img align="center" src="assets/logo.png" width="150" height="150" alt="ArchUnitTS Logo">
+  <img align="center" src="assets/logo.png" width="250" height="250" alt="ArchUnitTS Logo">
 
 <!-- spacer -->
 <p></p>
